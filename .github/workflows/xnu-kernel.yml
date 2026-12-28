@@ -1,0 +1,19 @@
+name: Build XNU kernel (step 2)
+on: workflow_dispatch
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm llvm-dev uuid-dev libssl-dev libblocksruntime-dev cmake ninja-build unifdef flex bison tcsh
+      - name: Build
+        run: bash build-xnu.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mach_kernel
+          path: mach_kernel

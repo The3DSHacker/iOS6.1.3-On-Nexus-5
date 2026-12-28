@@ -1,0 +1,39 @@
+name: Build XNU tools (step 1)
+on: workflow_dispatch
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm llvm-dev uuid-dev libssl-dev libblocksruntime-dev cmake ninja-build unifdef
+
+      - name: Build libdispatch
+        run: |
+          git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch libdispatch
+          cmake -S libdispatch -B libdispatch/build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_TESTING=OFF
+          sudo ninja -C libdispatch/build install
+          sudo ldconfig
+
+      - name: Build Apple-style linker tools
+        run: |
+          git clone --depth 1 https://github.com/tpoechtrager/cctools-port
+          cd cctools-port/cctools
+          ./configure --target=arm-apple-darwin11 --prefix="$GITHUB_WORKSPACE/tc" CC=clang CXX=clang++ || { tail -n 40 config.log; exit 1; }
+          make -j"$(nproc)"
+          make install
+
+      - name: Check and pack
+        run: |
+          tc/bin/arm-apple-darwin11-ld -v
+          mkdir -p tc/lib
+          cp -a /usr/local/lib/libdispatch.so /usr/local/lib/libBlocksRuntime.so tc/lib/ 2>/dev/null || true
+          tar czf xnu-tools.tar.gz tc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xnu-tools
+          path: xnu-tools.tar.gz

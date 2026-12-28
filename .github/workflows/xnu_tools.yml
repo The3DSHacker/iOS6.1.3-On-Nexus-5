@@ -9,7 +9,7 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm llvm-dev uuid-dev libssl-dev libblocksruntime-dev cmake ninja-build unifdef
+          sudo apt-get install -y clang llvm llvm-dev uuid-dev libssl-dev libblocksruntime-dev cmake ninja-build unifdef flex bison
 
       - name: Build libdispatch
         run: |
@@ -26,9 +26,22 @@ jobs:
           make -j"$(nproc)"
           make install
 
+      - name: Build mig
+        run: |
+          git clone --depth 1 https://github.com/apple-oss-distributions/bootstrap_cmds
+          cd bootstrap_cmds/migcom.tproj
+          bison -y -d parser.y
+          flex lexxer.l
+          # handler.c is an old file that is not part of migcom
+          rm handler.c
+          I="$GITHUB_WORKSPACE/cctools-port/cctools/include"
+          clang -w -D_GNU_SOURCE -include sys/types.h -I. -idirafter "$I" -idirafter "$I/foreign" -DMIG_VERSION='""' *.c -o "$GITHUB_WORKSPACE/tc/bin/migcom"
+          install -m 755 mig.sh "$GITHUB_WORKSPACE/tc/bin/mig"
+
       - name: Check and pack
         run: |
           tc/bin/arm-apple-darwin11-ld -v
+          test -x tc/bin/migcom
           mkdir -p tc/lib
           cp -a /usr/local/lib/libdispatch.so /usr/local/lib/libBlocksRuntime.so tc/lib/ 2>/dev/null || true
           tar czf xnu-tools.tar.gz tc

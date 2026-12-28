@@ -34,89 +34,90 @@ cp -a h/xnu xnu; cp -a h/nokextd h/network-port "$W/"
   for f in IOS7LeoDisplay.cpp IOS7LeoHIDTouch.cpp IOS7LeoSDLogger.cpp leo_cow.c leo_log_format.c leo_log_locator.c leo_touch_transport.c; do
     echo "$D/$f standard" >> iokit/conf/files.arm; done
   echo "pexpert/arm/leo_missing_stubs.c standard" >> pexpert/conf/files.arm )
-echo "== Nexus 5 hook"
-python3 - xnu/osfmk/arm/locore.s <<'HOOK'
-import sys
-G={'H':[17,17,17,31,17,17,17],'E':[31,16,16,30,16,16,31],'L':[16,16,16,16,16,16,31],'O':[14,17,17,17,17,17,14],
-   'F':[31,16,16,30,16,16,16],'R':[30,17,17,30,20,18,17],'M':[17,27,21,21,17,17,17],'X':[17,17,10,4,10,17,17],
-   'N':[17,25,21,19,17,17,17],'U':[17,17,17,17,17,17,14],' ':[0]*7}
-data=','.join(str(v) for c in "HELLO FROM XNU" for v in G[c])
-hook=r'''
-    /* Nexus 5 proof of life: r0 = screen, r1 = magic, r2 = bytes per row */
-    b       Lhook_start
-    .long   0x4b4f4f48
-Lhook_start:
-    cpsid   if
-    movw    r12, #0x5835
-    movt    r12, #0x4e45
-    cmp     r1, r12
-    bne     Lhook_skip
-    mov     r7, #3
-    movw    r3, #4320
-    cmp     r2, r3
-    movhs   r7, #4
-    adr     r8, Lhook_text
-    movw    r9, #1500
-    mov     r11, #0
-Lhook_row:
-    mov     r12, #12
-Lhook_line:
-    mla     r1, r9, r2, r0
-    mov     r3, #36
-    mla     r1, r3, r7, r1
-    mov     r4, #0
-Lhook_chr:
-    rsb     r5, r4, r4, lsl #3
-    add     r5, r5, r11
-    ldrb    r5, [r8, r5]
-    mov     r10, #0x20
-Lhook_col:
-    tst     r5, r10, lsr #1
-    mov     r6, #0
-    movne   r6, #255
-    add     lr, r7, r7, lsl #1
-    lsl     lr, lr, #2
-Lhook_px:
-    strb    r6, [r1], #1
-    subs    lr, lr, #1
-    bne     Lhook_px
-    lsrs    r10, r10, #1
-    bne     Lhook_col
-    add     r4, r4, #1
-    cmp     r4, #14
-    blo     Lhook_chr
-    add     r9, r9, #1
-    subs    r12, r12, #1
-    bne     Lhook_line
-    add     r11, r11, #1
-    cmp     r11, #7
-    blo     Lhook_row
+echo "== Nexus 5 startup patches"
+(cd xnu; python3 - <<'N5'
+# Nexus 5 startup patches. Run from the kernel source folder.
+import re
+def edit(path, old, new, count=1):
+    s = open(path).read()
+    assert s.count(old) >= 1, (path, old)
+    open(path, 'w').write(s.replace(old, new, count))
+
+L = 'osfmk/arm/locore.s'
+def square(n, args='r0'):   # draw square n; boot args in r0, screen identity mapped or MMU off
+    return f'''
+    ldr     r1, [{args}, #20]           /* screen address */
+    ldr     r2, [{args}, #28]           /* bytes per row */
+    movw    r3, #1500
+    mla     r1, r2, r3, r1
+    movw    r3, #{(40+(n-1)*170)*3}
+    add     r1, r1, r3
+    mov     r5, #120
+    mov     r6, #255
+1:  mov     r3, #360
+2:  subs    r3, r3, #1
+    strb    r6, [r1, r3]
+    bne     2b
+    add     r1, r1, r2
+    subs    r5, r5, #1
+    bne     1b
     dsb
-    movw    r0, #0x0600
-    movt    r0, #0xfd90
-    mov     r2, #5
-Lhook_kick:
-    mov     r1, #1
-    str     r1, [r0, #0x1c]
-    dsb
-    mov     r3, #0x4000000
-Lhook_wait:
-    subs    r3, r3, #1
-    bne     Lhook_wait
-    subs    r2, r2, #1
-    bne     Lhook_kick
-Lhook_halt:
-    wfe
-    b       Lhook_halt
-Lhook_text:
-    .byte   '''+data+'''
-    .align  2
-Lhook_skip:
+    movw    r1, #0x061c
+    movt    r1, #0xfd90
+    mov     r3, #1
+    str     r3, [r1]
+    mov     r3, #0x2000000
+3:  subs    r3, r3, #1
+    bne     3b
 '''
-p=sys.argv[1]; s=open(p).read()
-assert s.count('EnterARM(_start)\n')==1
-open(p,'w').write(s.replace('EnterARM(_start)\n','EnterARM(_start)\n'+hook))
-HOOK
+edit(L, 'EnterARM(_start)\n', 'EnterARM(_start)\n    b       9f\n    .long   0x324f4f48\n9:\n    cpsid   if\n' + square(1))
+edit(L, '    /* Identity map UART for right now */\n    LoadConstantToReg((0x7f600000), r7)\n    mov     r7, r7, lsr#20\n    add     r5, r4, r7, lsl#2\n    mov     r7, r7, lsl#20\n    orr     r8, r7, r6\n    str     r8, [r5]\n', '')
+s = open(L).read()
+a = s.index('#ifdef BOARD_CONFIG_QSD8250_LEO\n    /* Entry-only device identity maps')
+b = s.index('#endif', a) + len('#endif')
+s = s[:a] + '''    /* Nexus 5: strongly-ordered identity maps for the screen and display registers */
+    movw    r8, #0x402
+    ldr     r7, [r0, #20]
+    lsr     r7, r7, #20
+    lsl     r7, r7, #20
+    mov     r9, #7
+4:  add     r5, r4, r7, lsr#18
+    orr     r2, r7, r8
+    str     r2, [r5]
+    add     r7, r7, #0x100000
+    subs    r9, r9, #1
+    bne     4b
+    movw    r7, #0
+    movt    r7, #0xfd90
+    add     r5, r4, r7, lsr#18
+    orr     r2, r7, r8
+    str     r2, [r5]''' + s[b:]
+open(L, 'w').write(s)
+edit(L, 'start_trampoline:\n    nop     \n', 'start_trampoline:\n    nop     \n    sub     r7, r0, r11\n    add     r7, r7, r10\n' + square(2, 'r7'))
+
+A = 'osfmk/arm/arm_init.c'
+edit(A, 'void arm_init(boot_args * args)\n{', r'''static void n5_square(boot_args *args, int n)
+{
+    volatile unsigned char *fb = (volatile unsigned char *)args->Video.v_baseAddr;
+    for (int y = 1500; y < 1620; y++)
+        for (int x = 0; x < 360; x++)
+            fb[y * args->Video.v_rowBytes + (40 + (n - 1) * 170) * 3 + x] = 255;
+    __asm__ volatile("dsb");
+    *(volatile unsigned int *)0xfd90061c = 1;
+    for (volatile int i = 0; i < 3000000; i++);
+}
+
+void arm_init(boot_args * args)
+{''')
+edit(A, '    ios7leo_checkpoint(args,6);', '    n5_square(args, 3);')
+edit(A, '    ios7leo_checkpoint(args,7);', '    n5_square(args, 4);')
+edit(A, '    ios7leo_checkpoint(args,8);\n    ios7leo_forget_early_maps();', '')
+edit('pexpert/arm/pe_qsd8250_leo.c', 'void PE_init_SocSupport_stub(void)\n{\n', 'void PE_init_SocSupport_stub(void)\n{\n return; /* Nexus 5: no HD2 hardware */\n')
+
+# stop right after the platform expert, before serial and memory setup
+edit(A, '    /*\n     * Initialize kprintf, but no VM', '    n5_square(args, 5);\n    for (;;) __asm__ volatile("wfe");   /* stop here for now */\n\n    /*\n     * Initialize kprintf, but no VM')
+N5
+)
 cat > xnu/pexpert/arm/leo_missing_stubs.c <<'STUBS'
 /* Diagnostic functions that are not in the published HD2 source. Empty stand-ins. */
 #include <stdint.h>

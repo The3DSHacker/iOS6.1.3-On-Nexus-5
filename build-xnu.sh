@@ -331,6 +331,9 @@ void n5_status(unsigned seconds, unsigned interrupts)
 open('pexpert/arm/n5_console.c','a').write(STATUS)
 # wipe the whole text area when the console wraps, so old and new never mix
 edit('pexpert/arm/n5_console.c', 'if (row >= 44) row = 0;                 /* wrap to the top; squares stay below */', 'if (row >= 44) { row = 0; clear(0, 44 * 30); }')
+
+# turn on XNU's own step-by-step BSD startup trace
+edit('bsd/kern/bsd_init.c', '#define bsd_init_kprintf(x...) // kprintf("bsd_init: " x)', '#define bsd_init_kprintf(x...) kprintf("bsd_init: " x)')
 N5
 )
 cat > xnu/pexpert/arm/leo_missing_stubs.c <<'STUBS'

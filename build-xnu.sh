@@ -178,6 +178,8 @@ extern uint64_t clock_decrementer;
 #define TICKS_HZ 19200000u
 static uint64_t start;
 static unsigned irq_count;
+static uint64_t last_status;
+extern void n5_status(unsigned seconds, unsigned interrupts);
 static uint64_t counter(void) { uint32_t lo, hi; __asm__ volatile("isb\n mrrc p15,0,%0,%1,c14" : "=r"(lo), "=r"(hi)); return ((uint64_t)hi << 32) | lo; }
 static void timer_ctl(uint32_t v) { __asm__ volatile("mcr p15,0,%0,c14,c2,1\n isb" :: "r"(v)); }
 
@@ -228,7 +230,7 @@ void n5_handle_interrupt(void *context)
         timer_ctl(0);
         GICC(0x10) = iar;
         if (++irq_count == 1) kprintf("N5: FIRST TIMER INTERRUPT (%u)\n", id);
-        else if (irq_count % 100 == 0) kprintf("N5: %u timer interrupts\n", irq_count);
+        if (counter() - last_status >= TICKS_HZ) { last_status = counter(); n5_status((unsigned)((counter() - start) / TICKS_HZ), irq_count); }
         rtclock_intr((arm_saved_state_t *)context);
         /* always keep a next tick coming, at most 10 ms away */
         if (clock_decrementer > TICKS_HZ / 100) clock_decrementer = TICKS_HZ / 100;
@@ -297,6 +299,38 @@ s = open(P, newline='').read()
 s, n = re.subn(r'(?m)^([ \t]*)(ios7leo_(register_sd|register_display|prepare_root_file|register_hid_touch|prepare_log_reader)\()', r'\1if (0) \2', s)
 assert n >= 3, n
 open(P, 'w', newline='').write(s)
+
+# one status line below the squares, updated in place
+STATUS = r"""
+static void put_at(unsigned x0, unsigned y0, char c)
+{
+    for (int y = 0; y < 28; y++)
+        for (int x = 0; x < 16; x++) {
+            unsigned char v = (font[c - 32][y / 2] >> (x / 2)) & 1 ? 255 : 0;
+            volatile unsigned char *p = fb + (y0 + y) * stride + (x0 + x) * 3;
+            p[0] = p[1] = p[2] = v;
+        }
+}
+static unsigned put_number(unsigned x, unsigned y, unsigned n)
+{
+    if (n >= 10) x = put_number(x, y, n / 10);
+    put_at(x, y, '0' + n % 10);
+    return x + 16;
+}
+static unsigned put_text(unsigned x, unsigned y, const char *t) { while (*t) { put_at(x, y, *t++); x += 16; } return x; }
+void n5_status(unsigned seconds, unsigned interrupts)
+{
+    if (!fb) return;
+    unsigned x = put_text(8, 1700, "alive: ");
+    x = put_number(x, 1700, seconds);
+    x = put_text(x, 1700, " s, interrupts: ");
+    put_number(x, 1700, interrupts);
+    show();
+}
+"""
+open('pexpert/arm/n5_console.c','a').write(STATUS)
+# wipe the whole text area when the console wraps, so old and new never mix
+edit('pexpert/arm/n5_console.c', 'if (row >= 44) row = 0;                 /* wrap to the top; squares stay below */', 'if (row >= 44) { row = 0; clear(0, 44 * 30); }')
 N5
 )
 cat > xnu/pexpert/arm/leo_missing_stubs.c <<'STUBS'

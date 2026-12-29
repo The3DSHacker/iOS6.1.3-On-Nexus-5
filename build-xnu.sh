@@ -194,6 +194,7 @@ void n5_interrupt_init(void)
     GICC(0) = 7;
     kprintf("N5: interrupt controller ready\n");
 }
+void n5_timer_enabled(int on);
 void n5_timebase_init(void)
 {
     if (start) return;
@@ -202,6 +203,12 @@ void n5_timebase_init(void)
     gPEClockFrequencyInfo.timebase_frequency_hz = TICKS_HZ;
     rtc_configure(TICKS_HZ);
     kprintf("N5: timer ready, 19.2 MHz\n");
+    clock_decrementer = TICKS_HZ / 1000;
+    n5_timer_enabled(1);
+    uint64_t until = counter() + TICKS_HZ / 100;
+    while (counter() < until) { }
+    uint32_t ctl; __asm__ volatile("mrc p15,0,%0,c14,c2,1" : "=r"(ctl));
+    kprintf("N5: timer check ctl=%x gic pending=%08x\n", ctl, GICD(0x200));
 }
 uint64_t n5_get_timebase(void) { return counter() - start; }
 uint64_t n5_timer_value(void) { int32_t v; __asm__ volatile("mrc p15,0,%0,c14,c2,0" : "=r"(v)); return v > 0 ? v : 0; }
@@ -223,6 +230,9 @@ void n5_handle_interrupt(void *context)
         if (++irq_count == 1) kprintf("N5: FIRST TIMER INTERRUPT (%u)\n", id);
         else if (irq_count % 100 == 0) kprintf("N5: %u timer interrupts\n", irq_count);
         rtclock_intr((arm_saved_state_t *)context);
+        /* always keep a next tick coming, at most 10 ms away */
+        if (clock_decrementer > TICKS_HZ / 100) clock_decrementer = TICKS_HZ / 100;
+        n5_timer_enabled(1);
         return;
     }
     GICD(0x180 + (id / 32) * 4) = 1u << (id % 32);

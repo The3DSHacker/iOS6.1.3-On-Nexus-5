@@ -334,6 +334,12 @@ edit('pexpert/arm/n5_console.c', 'if (row >= 44) row = 0;                 /* wra
 
 # turn on XNU's own step-by-step BSD startup trace
 edit('bsd/kern/bsd_init.c', '#define bsd_init_kprintf(x...) // kprintf("bsd_init: " x)', '#define bsd_init_kprintf(x...) kprintf("bsd_init: " x)')
+
+# there is no real-time clock driver: do not wait 30 seconds for one
+edit('bsd/kern/bsd_init.c', 'IOKitInitializeTime();', '/* no RTC on this port */')
+
+# no CPU driver reports the processor count, and zero makes mcache loop forever
+edit('osfmk/arm/machine_routines.c', 'return (machine_info.max_cpus);', 'return machine_info.max_cpus ? machine_info.max_cpus : 1;   /* Nexus 5: one core */')
 N5
 )
 cat > xnu/pexpert/arm/leo_missing_stubs.c <<'STUBS'

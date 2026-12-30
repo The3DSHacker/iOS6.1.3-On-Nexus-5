@@ -391,6 +391,18 @@ n5_next:
     isb
     pop     {r4-r11}
 ''')
+
+# never start a new screen transfer less than 50 ms after the last one (it makes the picture slide)
+edit('pexpert/arm/n5_console.c', 'static void show(void) { __asm__ volatile("dsb"); *(volatile unsigned int *)0xfd90061c = 1; }',
+'''static unsigned long long n5_now(void) { unsigned lo, hi; __asm__ volatile("isb\\\\n mrrc p15,0,%0,%1,c14" : "=r"(lo), "=r"(hi)); return ((unsigned long long)hi << 32) | lo; }
+static void show(void)
+{
+    static unsigned long long last;
+    while (n5_now() - last < 960000) { }    /* 19.2 MHz counter */
+    __asm__ volatile("dsb");
+    *(volatile unsigned int *)0xfd90061c = 1;
+    last = n5_now();
+}''')
 N5
 )
 cat > xnu/pexpert/arm/leo_missing_stubs.c <<'STUBS'

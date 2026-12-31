@@ -403,6 +403,15 @@ static void show(void)
     *(volatile unsigned int *)0xfd90061c = 1;
     last = n5_now();
 }''')
+
+# user programs replace the low half of the address space: put the screen in the kernel's half
+edit('osfmk/arm/arm_vm_init.c', 'l1[0xf90] = 0xf9000000 | 0x402;\n', '''l1[0xf90] = 0xf9000000 | 0x402;
+        for (int i = 0; i < 7; i++)
+            l1[0xfa0 + i] = (base + (i << 20)) | 0x402;
+''')
+edit('osfmk/arm/arm_vm_init.c', '    set_mmu_ttb(cpu_ttb);\n', '''    set_mmu_ttb(cpu_ttb);
+    { extern void n5_console_init(unsigned, unsigned); n5_console_init(0xfa000000 + (args->Video.v_baseAddr & 0xfffff), args->Video.v_rowBytes); }
+''')
 N5
 )
 cat > xnu/pexpert/arm/leo_missing_stubs.c <<'STUBS'
